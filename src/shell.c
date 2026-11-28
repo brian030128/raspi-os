@@ -4,6 +4,9 @@
 #include "strings.h"
 #include "initrd.h"
 
+//temp
+#include "timer.h"
+
 typedef int (*cmd_fn)(int argc, char **argv);
 
 struct command {
@@ -159,7 +162,8 @@ static int cmd_set_timeout(int argc, char **argv)
     }
     /* TODO: register with add_timer() once the timer queue exists.
      * Remember to copy argv[1] -- the line buffer is reused by the next command. */
-    printf("setTimeout: would print \"%s\" in %lu s (timer API not implemented yet)\r\n",
-           argv[1], secs);
+    timer_arm(secs);
+    // printf("setTimeout: would print \"%s\" in %lu s (timer API not implemented yet)\r\n",
+    //        argv[1], secs);
     return 0;
 }

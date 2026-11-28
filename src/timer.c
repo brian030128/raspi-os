@@ -5,28 +5,16 @@
 
 #define CORE0_TIMER_IRQ_CTRL 0x40000040
 
+static uint64_t core_timer_freq;
+
+
 
 void core_timer_el0_init(){
-    uint64_t core_timer_freq;
-    //asm volatile("mrs %0, cntfrq_el0" : "=r"(core_timer_freq));
-    //asm volatile("msr cntp_tval_el0, %0" : : "r"(1 * core_timer_freq)); // Set timer for 2 * frequency
-    asm volatile("msr cntp_ctl_el0, %0" : : "r"(0x1));  // Enable timer
-
-    uint64_t cntp_tval_el0, cntp_cval_el0,  cntpct_el0;
-    asm volatile (
-        "mrs %0, cntp_tval_el0\n\t"
-        "mrs %1, cntp_cval_el0\n\t"
-        "mrs %2, cntpct_el0\n\t"
-        : "=r" (cntp_tval_el0),  "=r" (cntp_cval_el0),  "=r" (cntpct_el0)
-        :                           // No input operands
-        :
-    );
-
-    printf("%lu, %lu, %lu\n", cntp_tval_el0, cntp_cval_el0, cntpct_el0);
+    asm volatile("mrs %0, cntfrq_el0" : "=r"(core_timer_freq));
+    core_timer_freq &= 0xffffffff;
+    asm volatile("msr cntp_ctl_el0, %0" : : "r"(0UL));
+    core_timer_el0_enable();
 }
-
-
-#define CORE0_TIMER_IRQ_CTRL 0x40000040
 
 
 void core_timer_el0_enable(void) {
@@ -53,4 +41,23 @@ void core_timer_el0_disable() {
     );
    return;
 }
+
+
+
+void timer_arm(uint32_t seconds) {
+    asm volatile("msr cntp_tval_el0, %0" :: "r"(seconds * core_timer_freq));
+    asm volatile("msr cntp_ctl_el0, %0"  :: "r"(1UL));  
+}
+
+void timer_disarm(void) {
+    asm volatile("msr cntp_ctl_el0, %0"  :: "r"(0UL));
+}
+
+
+void core_timer_handler() {
+    printf("Core timer waked up!");
+    timer_disarm();
+    return;
+}
+
 
