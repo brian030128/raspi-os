@@ -190,14 +190,12 @@ void merge_overlapping_regions(struct memblock_type* type, struct memblock_regio
     int j = type->cnt - 1;
     for(;j>i;j--){
         if(type->regions[j].base < merged_end){
-            printf("a\n");
             merged_end = MAX(merged_end, type->regions[j].base + type->regions[j].size);
             break;
         }
     }
     //shift unmerged regions to the left
     for(int k=j+1;k<type->cnt;k++){
-        printf("b\n");
         type->regions[k-(j-i)] = type->regions[k];
     }
     type->cnt -= j-i;
@@ -265,7 +263,6 @@ phys_addr_t find_next_free_zone(phys_addr_t base ,phys_addr_t* size){
     for(int i=0;i<g_memblock.reserved.cnt;i++){
         struct memblock_region rgn = g_memblock.reserved.regions[i];
         if(rgn.base > base){
-            printf("xxxxx %d base: %x, size: %x\n", i, rgn.base, rgn.size);
             base = rgn.base + rgn.size;
             if(i == g_memblock.reserved.cnt - 1){
                 *size = free_rgn->base + free_rgn->size - base;

@@ -2,52 +2,35 @@
 #define DYNAMIC_ALLOCATOR_H
 
 #include <stdint.h>
-#include <assert.h>
-#include "buddy.h"
 #include <stddef.h>
 #include <stdbool.h>
-#include "bitops.h"
+#include "buddy.h"
 
-typedef struct slab_type_t{
-    uint8_t index;
-    uint8_t slot_amount;
-    uint16_t slot_size;
-} __attribute__((packed)) slab_type;
+// chunk sizes of the small-object pools; larger requests go to the buddy system
+#define POOL_COUNT 9
+static const uint16_t POOL_SIZES[POOL_COUNT] = {16, 32, 48, 64, 96, 128, 256, 512, 1024};
 
+typedef struct free_chunk_t {
+    struct free_chunk_t* next;
+} free_chunk;
 
-#define TYPES 5
+// header at the start of every page frame owned by a pool
+typedef struct pool_page_t {
+    struct pool_page_t* next;   // pool's list of pages with free chunks
+    struct pool_page_t* prev;
+    free_chunk* free_list;      // free chunks inside this page
+    uint16_t pool;              // index into POOL_SIZES
+    uint16_t used;              // chunks handed out
+    uint16_t capacity;          // chunks in this page
+} pool_page;
 
-static const slab_type SLAB_TYPES[TYPES] = {
-    {.index = 0, .slot_amount = 32, .slot_size = 16},
-    {.index = 1, .slot_amount = 16, .slot_size = 32},
-    {.index = 2, .slot_amount = 8, .slot_size = 64},
-    {.index = 3, .slot_amount = 4, .slot_size = 128},
-    {.index = 4, .slot_amount = 2, .slot_size = 256}
-};
+// chunks start after the header, 16-byte aligned
+#define POOL_PAGE_HEADER ((sizeof(pool_page) + 15) & ~15UL)
 
-
-#define AVAILABLE_BYTES (512 * 5)
-
-typedef struct page_t {
-    struct page_t* next_allocated_page;
-    struct page_t* prev_allocated_page;
-    //determine the status of each slab, 0 means free, 1 means allocated, 1 bit for each slab.
-    uint8_t slabs_status[NUM_BYTES(32+16+8+4+2)];
-    
-    char memory[AVAILABLE_BYTES];
-}  __attribute__((__packed__)) page;
-
-
-static_assert(sizeof(struct page_t) <= FRAME_SIZE, "Page size exceeds frame size");
-
-void init_dynamic_allocator();
+void init_dynamic_allocator(void);
 void* kmalloc(size_t size);
 void kfree(void* ptr);
 
-
-
-
-void test_slab_index_mapping();
-void test_dynamic_allocator();
+void test_dynamic_allocator(void);
 
 #endif

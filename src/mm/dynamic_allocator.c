@@ -1,277 +1,202 @@
 #include "mm/dynamic_allocator.h"
 #include "mm/buddy.h"
-#include <assert.h>
-#include <stdbool.h>
-#include "bitops.h"
+#include "mm/memblock.h"
+#include "printf.h"
+#include "strings.h"
 
+// pages of each pool that still have at least one free chunk
+static pool_page* partial_pages[POOL_COUNT];
 
+void init_dynamic_allocator(void){
+    init_buddy_system(0, get_total_memory_size());
+    for(int i = 0; i < POOL_COUNT; i++){
+        partial_pages[i] = NULL;
+    }
+}
 
-page* allocated_pages_head = NULL;
-page* allocated_pages_tail = NULL;
+static int size_to_pool(size_t size){
+    for(int i = 0; i < POOL_COUNT; i++){
+        if(size <= POOL_SIZES[i]){
+            return i;
+        }
+    }
+    return -1;
+}
 
-// alloc 1 page from the buddy system and append to the allocated_pages list
-page* internal_alloc(){
-    page* p = (page*) buddy_system_alloc(1);
-    
+static void list_push(int pool, pool_page* p){
+    p->prev = NULL;
+    p->next = partial_pages[pool];
+    if(p->next){
+        p->next->prev = p;
+    }
+    partial_pages[pool] = p;
+}
+
+static void list_remove(int pool, pool_page* p){
+    if(p->prev){
+        p->prev->next = p->next;
+    } else {
+        partial_pages[pool] = p->next;
+    }
+    if(p->next){
+        p->next->prev = p->prev;
+    }
+    p->next = p->prev = NULL;
+}
+
+// take a page frame from the buddy system and cut it into chunk slots
+static pool_page* new_pool_page(int pool){
+    pool_page* p = (pool_page*) buddy_system_alloc(FRAME_SIZE);
     if(p == NULL){
-        d_printfln("Failed to alloc mem from buddy system.");
         return NULL;
     }
+    buddy_frame_of(p)->slab = 1;
 
-    //initialization
-    if (allocated_pages_head == NULL){
-        allocated_pages_head = p;
-        allocated_pages_tail = p;
-        p->prev_allocated_page = NULL;
-        p->next_allocated_page = NULL;
+    size_t chunk = POOL_SIZES[pool];
+    p->pool = pool;
+    p->used = 0;
+    p->capacity = (FRAME_SIZE - POOL_PAGE_HEADER) / chunk;
+    p->free_list = NULL;
+    // build the free list back to front so chunks are handed out in address order
+    for(int i = p->capacity - 1; i >= 0; i--){
+        free_chunk* c = (free_chunk*)((uintptr_t) p + POOL_PAGE_HEADER + i * chunk);
+        c->next = p->free_list;
+        p->free_list = c;
     }
-    else{
-        allocated_pages_tail->next_allocated_page = p;
-        p->prev_allocated_page = allocated_pages_tail;
-        allocated_pages_tail = p;
-        p->next_allocated_page = NULL;
-    }
-    
-    //set all slabs to free
-    for(int i=0;i<sizeof(p->slabs_status)/sizeof(uint8_t);i++){
-        p->slabs_status[i] = 0;
-    }
-    d_printfln("Allocated a page at %x, usable memory starts at %x \n", p, p->memory);
+    list_push(pool, p);
+    mm_log("kmalloc: new page 0x%lx for pool %lu bytes (%u chunks)",
+           (phys_addr_t) p, chunk, p->capacity);
     return p;
 }
 
-//check whether a page is okay to free.
-bool should_free(page* p){
-    for(int i=0;i<sizeof(p->slabs_status)/sizeof(uint8_t);i++){
-        if(p->slabs_status[i] != 0){
-            return false;
-        }
-    }
-    return true;
-}
-
-void print_page_status(page* p){
-    for(int i=0;i<sizeof(p->slabs_status)/sizeof(uint8_t);i++){
-        uint8_t a[1] = {p->slabs_status[i]};
-        for (int i=0;i<8;i++){
-            printf("%d", CHECK_BIT(a, i));
-        }
-        printf("\n");
-    }
-}
-
-void init_dynamic_allocator(){
-    init_buddy_system(0, get_total_memory_size());
-}
-
-// get start offset in memory for a slab type
-int slab_type_index_offset(int type_index){
-    int offset = 0;
-    for(int i=0;i<type_index;i++){
-        offset += SLAB_TYPES[i].slot_amount;
-    }
-    return offset;
-}
-
-// get the memory offset for a slab index
-int slab_mem_offset(int slab_index){
-    int index_type = 0;
-    int a = 0;
-    int offset = 0;
-    for (int i=0;i<TYPES;i++){
-        if(slab_index < a + SLAB_TYPES[i].slot_amount){
-            index_type = i;
-            break;
-        }
-        a += SLAB_TYPES[i].slot_amount;
-        offset += SLAB_TYPES[i].slot_amount * SLAB_TYPES[i].slot_size;
-    }
-    offset += (slab_index - a) * SLAB_TYPES[index_type].slot_size;
-    return offset;
-}
-
-// get the slab index for a memory offset
-int mem_slab_index(uintptr_t mem_offset){
-    int index_type = 0;
-    int a = 0;
-    int offset = 0;
-    for (int i=0;i<TYPES;i++){
-        if(mem_offset < offset + SLAB_TYPES[i].slot_amount * SLAB_TYPES[i].slot_size){
-            index_type = i;
-            break;
-        }
-        offset += SLAB_TYPES[i].slot_amount * SLAB_TYPES[i].slot_size;
-        a += SLAB_TYPES[i].slot_amount;
-    }
-    return a + (mem_offset - offset) / SLAB_TYPES[index_type].slot_size;
-}
-
-//find the nearest and larger slab for the size
-//size should not be bigger than the largest slab size
-slab_type round_up(size_t size){
-    for(int i=0;i<TYPES;i++){
-        if(SLAB_TYPES[i].slot_size >= size ){
-            return SLAB_TYPES[i];
-        }
-    }
-    slab_type invalid = {
-        .slot_amount = 0,
-        .slot_size = 0
-    };
-    return invalid;
-}
-
 void* kmalloc(size_t size){
-    //d_printfln("Allocating memory of size %u", size);
-    if(size > SLAB_TYPES[TYPES -1].slot_size){
-        //allocated a memory larger than a page
-        return buddy_system_alloc(size);
+    if(size == 0){
+        return NULL;
     }
-    
-    bool has_free = false;
-    page* p = allocated_pages_head;
-    if(p == NULL){
-        p = internal_alloc();
-        has_free = true;
-    }
-    slab_type type = round_up(size);
-    //find an allocated page with an available slab with the target type.
-    int s_status_index = 0;
-    while (p && !has_free)
-    {
-        //get slab type index offset
-        s_status_index = slab_type_index_offset(type.index);
-        
-        //check if the page has a free slab with the target type
-        for(int i=0;i<SLAB_TYPES[type.index].slot_amount;i++){
-            if(CHECK_BIT(p->slabs_status, s_status_index) == 0){
-                has_free = true;
-                //d_printfln("slab %d is free in %x!!!", s_status_index, p);
-                break;
-            }
-            s_status_index ++;
-        }
-        if(!has_free){
-            p = p->next_allocated_page;
-        }
+    int pool = size_to_pool(size);
+    if(pool < 0){
+        // large request: whole page frames straight from the buddy system
+        void* ptr = buddy_system_alloc(size);
+        mm_log("kmalloc: %lu bytes -> 0x%lx (page allocator)", size, (phys_addr_t) ptr);
+        return ptr;
     }
 
-    if(!has_free){
-        d_printfln("No available slab with type %d allocating a new page", type.index);
-        p = internal_alloc();
+    pool_page* p = partial_pages[pool];
+    if(p == NULL){
+        p = new_pool_page(pool);
         if(p == NULL){
-            d_printfln("cannot allocate memory for target size %u", size);
+            mm_log("kmalloc: out of memory for %lu bytes", size);
             return NULL;
         }
-        s_status_index = slab_type_index_offset(type.index);
     }
 
-    //set the slab to allocated]
-    //d_printfln("s_status_index: %d", s_status_index);
-    SET_BIT(p->slabs_status, s_status_index);
-    ASSERT(CHECK_BIT(p->slabs_status, s_status_index), "set bit failed");
-    return slab_mem_offset(s_status_index) + p->memory;
+    free_chunk* c = p->free_list;
+    p->free_list = c->next;
+    p->used++;
+    if(p->free_list == NULL){
+        list_remove(pool, p); // page is full
+    }
+    // callers such as of.c rely on zeroed memory
+    memset(c, 0, POOL_SIZES[pool]);
+    mm_log("kmalloc: %lu bytes -> 0x%lx (pool %u, page 0x%lx %u/%u used)",
+           size, (phys_addr_t) c, POOL_SIZES[pool], (phys_addr_t) p, p->used, p->capacity);
+    return c;
 }
 
-
-
 void kfree(void* ptr){
-    page* p = allocated_pages_head;
-    while (p)
-    {
-        if(ptr >= (void*) p->memory && ptr < ((void*) p->memory + AVAILABLE_BYTES)){
-            break;
-        }
-        p = p->next_allocated_page;
-    }
-
-    if(p == NULL){
-        d_printfln("this memory is not allocated from this dynamic allocator.");
+    if(ptr == NULL){
         return;
     }
-    int slab_index = mem_slab_index((uintptr_t) ptr - (uintptr_t) p->memory);
-    CLEAR_BIT(p->slabs_status, slab_index);
-    if(should_free(p)){
-        if(p->prev_allocated_page){
-            p->prev_allocated_page->next_allocated_page = p->next_allocated_page;
-        }
-        if(p->next_allocated_page){
-            p->next_allocated_page->prev_allocated_page = p->prev_allocated_page;
-        }
-        if(p == allocated_pages_head){
-            allocated_pages_head = p->next_allocated_page;
-        }
-        if(p == allocated_pages_tail){
-            allocated_pages_tail = p->prev_allocated_page;
-        }
+    buddy_node* frame = buddy_frame_of(ptr);
+    if(frame == NULL){
+        PANIC("kfree: 0x%lx is outside managed memory", (phys_addr_t) ptr);
+    }
+
+    if(!frame->slab){
+        // came from the page allocator
+        mm_log("kfree: 0x%lx (page allocator)", (phys_addr_t) ptr);
+        buddy_system_free(ptr);
+        return;
+    }
+
+    // chunks share the page's address prefix: the header is at the page start
+    pool_page* p = (pool_page*)((uintptr_t) ptr & ~(FRAME_SIZE - 1));
+    int pool = p->pool;
+    uintptr_t offset = (uintptr_t) ptr - (uintptr_t) p - POOL_PAGE_HEADER;
+    if((uintptr_t) ptr < (uintptr_t) p + POOL_PAGE_HEADER || offset % POOL_SIZES[pool] != 0){
+        PANIC("kfree: 0x%lx is not a chunk start", (phys_addr_t) ptr);
+    }
+
+    bool was_full = (p->free_list == NULL);
+    free_chunk* c = (free_chunk*) ptr;
+    c->next = p->free_list;
+    p->free_list = c;
+    p->used--;
+    mm_log("kfree: 0x%lx (pool %u, page 0x%lx %u/%u used)",
+           (phys_addr_t) ptr, POOL_SIZES[pool], (phys_addr_t) p, p->used, p->capacity);
+
+    if(was_full){
+        list_push(pool, p);
+    }
+    if(p->used == 0){
+        list_remove(pool, p);
+        mm_log("kfree: pool page 0x%lx empty, returning it to the page allocator", (phys_addr_t) p);
         buddy_system_free(p);
     }
 }
 
-void test_slab_index_mapping(){
-    d_printfln("Testing slab index mapping.");
-    ASSERT_EQ(0, mem_slab_index(0), "mem_slab_index failed");
-    ASSERT_EQ(2, mem_slab_index(32), "mem_slab_index failed");
-    ASSERT_EQ(1, mem_slab_index(16), "mem_slab_index failed");
-    ASSERT_EQ(32, mem_slab_index(512), "mem_slab_index failed");
-    ASSERT_EQ(33, mem_slab_index(512 + 32), "mem_slab_index failed");
-    ASSERT_EQ(0, slab_mem_offset(0), "slab_mem_offset failed");
-    ASSERT_EQ(16, slab_mem_offset(1), "slab_mem_offset failed");
-    ASSERT_EQ(512, slab_mem_offset(32), "slab_mem_offset failed");
-    ASSERT_EQ(512 + 32,slab_mem_offset(mem_slab_index(512 + 32)), "");
-    ASSERT_EQ(1024+64,slab_mem_offset(mem_slab_index(1024 + 64)), "");
+void test_dynamic_allocator(void){
+    printf("==== dynamic allocator test ====\n");
+    static const size_t sizes[] = {1, 16, 17, 40, 64, 100, 200, 500, 1000, 1025, 5000, 20000};
+    const int n = sizeof(sizes) / sizeof(sizes[0]);
+    void* ptrs[sizeof(sizes) / sizeof(sizes[0])];
+    bool ok = true;
 
-    ASSERT_EQ(0, slab_type_index_offset(0), "slab_type_index_offset failed");
-    ASSERT_EQ(32, slab_type_index_offset(1), "slab_type_index_offset failed");
-    ASSERT_EQ(48, slab_type_index_offset(2), "slab_type_index_offset failed");
-    ASSERT_EQ(56, slab_type_index_offset(3), "slab_type_index_offset failed");
-    ASSERT_EQ(60, slab_type_index_offset(4), "slab_type_index_offset failed");
-
-    d_printfln("Slab index mapping test passed.");
-}
-
-
-void test_dynamic_allocator() {
-    printf("Testing dynamic memory allocator.\n");
-    // Allocate memory of different sizes
-    uint16_t*  ptr1 = (uint16_t*)  kmalloc(16);
-    uint16_t* ptr1_1 = (uint16_t*) kmalloc(16);
-    void* ptr2 = kmalloc(32);
-    void* ptr3 = kmalloc(64);
-    void* ptr4 = kmalloc(128);
-    void* ptr5 = kmalloc(256);
-
-    
-
-    // Check if the allocations were successful
-    ASSERT(ptr1 != NULL, "Allocation of 16 bytes failed.\n");
-    *ptr1 = 123;
-    ASSERT(ptr1_1 != NULL, "Allocation of 16 bytes failed.\n");
-    *ptr1_1 = 456;
-
-    ASSERT(ptr2 != NULL, "Allocation of 32 bytes failed.\n");
-    ASSERT(ptr3 != NULL, "Allocation of 64 bytes failed.\n");
-    ASSERT(ptr4 != NULL, "Allocation of 128 bytes failed.\n");
-    ASSERT(ptr5 != NULL, "Allocation of 256 bytes failed.\n");
-
-    
-    ASSERT_EQ(123, *ptr1, "Memory corruption in 16 bytes allocation.\n");
-    ASSERT_EQ(456, *ptr1_1, "Memory corruption in 16 bytes allocation.\n");
-
-    // Free the allocated memory
-    kfree(ptr1);
-    kfree(ptr1_1);
-    d_printfln("freeing ptr2\n");
-    kfree(ptr2);
-    d_printfln("freeing ptr3\n");
-    kfree(ptr3);
-    d_printfln("freeing ptr4\n");
-    kfree(ptr4);
-    d_printfln("freeing ptr5\n");
-    kfree(ptr5);
-
-    ASSERT(should_free((page*) ((uint8_t*)ptr1 - offsetof(page, memory))), "Should be able to free the page.\n");
-    d_printfln("Deallocated all allocated memory.\n");
-    ASSERT(allocated_pages_head == NULL && allocated_pages_tail == NULL, "All pages should be deallocated.\n");
-    printf("Dynamic memory allocator test passed.\n");
+    for(int i = 0; i < n; i++){
+        ptrs[i] = kmalloc(sizes[i]);
+        if(ptrs[i] == NULL){
+            printf("kmalloc(%lu) failed\n", sizes[i]);
+            ok = false;
+            continue;
+        }
+        uint8_t* b = ptrs[i];
+        for(size_t k = 0; k < sizes[i]; k++){
+            b[k] = (uint8_t) i;
+        }
+    }
+    // fill a pool page past capacity to exercise page growth
+    static void* many[300];
+    for(int i = 0; i < 300; i++){
+        many[i] = kmalloc(16);
+        *(uint64_t*) many[i] = i;
+    }
+    for(int i = 0; i < n; i++){
+        uint8_t* b = ptrs[i];
+        for(size_t k = 0; b && k < sizes[i]; k++){
+            if(b[k] != (uint8_t) i){
+                printf("corruption in kmalloc(%lu) at byte %lu\n", sizes[i], k);
+                ok = false;
+                break;
+            }
+        }
+    }
+    for(int i = 0; i < 300; i++){
+        if(*(uint64_t*) many[i] != (uint64_t) i){
+            printf("corruption in 16-byte chunk %d\n", i);
+            ok = false;
+        }
+    }
+    for(int i = 0; i < 300; i++){
+        kfree(many[i]);
+    }
+    for(int i = 0; i < n; i++){
+        kfree(ptrs[i]);
+    }
+    for(int i = 0; i < POOL_COUNT; i++){
+        if(partial_pages[i] != NULL){
+            printf("pool %u still holds pages after freeing everything\n", POOL_SIZES[i]);
+            ok = false;
+        }
+    }
+    printf(ok ? "==== dynamic allocator test passed ====\n" : "==== dynamic allocator test FAILED ====\n");
 }

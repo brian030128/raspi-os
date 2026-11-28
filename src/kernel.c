@@ -34,8 +34,6 @@ void kernel_main(const void *const dtb_addr){
     
     init_dynamic_allocator();
     TEST_BUDDY();
-    test_slab_index_mapping();
-    test_dynamic_allocator();
     test_dynamic_allocator();
     of_parse_fdt();
     initramfs();
