@@ -74,37 +74,46 @@ memzero:
 .endm
 
 
-.macro interrupt_handler handler_func
+.macro ventry label
 .align 7
-save_all
-bl   \handler_func
-load_all
-eret
+  b \label
 .endm
+
+.macro handler name, func
+\name:
+  save_all
+  bl   \func
+  load_all
+  eret
+.endm
+
 
 
 .align 11 // vector table should be aligned to 0x800
 vector_table:
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
-  interrupt_handler irq_router
-  interrupt_handler default_exception_handler
+  ventry exc_default
+  ventry exc_default
+  ventry exc_default
+  ventry exc_default
 
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
+  ventry exc_default
+  ventry exc_irq
+  ventry exc_default
+  ventry exc_default
 
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
+  ventry exc_default
+  ventry exc_default
+  ventry exc_default
+  ventry exc_default
 
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
-  interrupt_handler default_exception_handler
+  ventry exc_default
+  ventry exc_default
+  ventry exc_default
+  ventry exc_default
 
+
+handler exc_default, default_exception_handler
+handler exc_irq, irq_router 
 
 set_exception_vector_table:
   adr x1, vector_table
