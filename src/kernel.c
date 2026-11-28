@@ -11,6 +11,7 @@
 #include "timer.h"
 #include "user/user_program.h"
 #include "exceptions.h"
+#include "shell.h"
 
 void test_user() {
     printf("Hello World!\n");
@@ -71,9 +72,6 @@ void kernel_main(const void *const dtb_addr){
     //core_timer_el0_enable();
     printf("current el: %d\n", getEl());
 
-    while (1)
-    {
-        /* code */
-    }
+    shell_run();
     
 }
