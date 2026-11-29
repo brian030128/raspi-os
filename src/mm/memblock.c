@@ -121,12 +121,21 @@ void reserve_spin_tables(){
     memblock_reserve(SPIN_TABLE_BASE, SPIN_TABLE_SIZE);
 }
 
+// the parsed device tree points into the blob, so it must stay intact
+void reserve_fdt(){
+    phys_addr_t base = (phys_addr_t) g_blob;
+    phys_addr_t size = rev_u32(g_fdt_header->totalsize);
+    d_printfln("Reserving fdt base: %x, size: %x", base, size);
+    memblock_reserve(base, size);
+}
+
 void memblock_init(void){
     of_scan_flat_dt(early_init_dt_scan_memory, NULL);
     of_scan_flat_dt(early_init_dt_scan_reserved, NULL);
     of_scan_flat_dt(early_init_dt_scan_initramfs, NULL);
     reserve_spin_tables();
     reserve_kernel();
+    reserve_fdt();
 }
 
 int rgn_cmp(const void* a, const void* b){
