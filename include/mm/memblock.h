@@ -33,3 +33,5 @@ void * memblock_alloc(phys_addr_t size, phys_addr_t align);
 // size is a out* parameter
 phys_addr_t find_next_free_zone(phys_addr_t base ,phys_addr_t* size);
 phys_addr_t get_total_memory_size();
+phys_addr_t get_memory_start();
+phys_addr_t get_memory_end();

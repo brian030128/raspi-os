@@ -8,7 +8,9 @@
 static pool_page* partial_pages[POOL_COUNT];
 
 void init_dynamic_allocator(void){
-    init_buddy_system(0, get_total_memory_size());
+    // span every memory region; frames in holes between them stay unmanaged
+    phys_addr_t start = get_memory_start();
+    init_buddy_system(start, get_memory_end() - start);
     for(int i = 0; i < POOL_COUNT; i++){
         partial_pages[i] = NULL;
     }

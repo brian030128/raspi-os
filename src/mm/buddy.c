@@ -107,7 +107,7 @@ void init_buddy_system(phys_addr_t base, phys_addr_t size){
 
     phys_addr_t zone_size;
     phys_addr_t zone = find_next_free_zone(base, &zone_size);
-    for(; zone != INVALID_PA; zone = find_next_free_zone(zone, &zone_size)){
+    for(; zone != INVALID_PA; zone = find_next_free_zone(zone + zone_size, &zone_size)){
         init_free_zone(zone, zone_size);
     }
 }

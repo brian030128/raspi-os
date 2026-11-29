@@ -226,61 +226,50 @@ void memblock_reserve(phys_addr_t base, phys_addr_t size){
     merge_overlapping_regions(&g_memblock.reserved, rgn);
 }
 
-// if base is already in a free zone, we return the next free zone
-// if base is in a reserved zone, we return the next free zone after the reserved zone
+// returns the first free zone [zone, zone + *size) that starts at or after base.
+// a zone never crosses the end of a memory region, so holes are never handed out.
+// iterate with: for(z = find_next_free_zone(0, &sz); z != INVALID_PA; z = find_next_free_zone(z + sz, &sz))
 phys_addr_t find_next_free_zone(phys_addr_t base ,phys_addr_t* size){
-    struct memblock_region* free_rgn = NULL;
-    for(int i=0;i<g_memblock.memory.cnt;i++){
-        struct memblock_region* rgn = &g_memblock.memory.regions[i];
-        if(rgn->base <= base && base < rgn->base + rgn->size){
-            free_rgn = rgn;
-            break;
-        }
-    }
+    for(int m=0;m<g_memblock.memory.cnt;m++){
+        const struct memblock_region* mem = &g_memblock.memory.regions[m];
+        const phys_addr_t mem_end = mem->base + mem->size;
+        phys_addr_t cur = MAX(base, mem->base);
 
-    if(free_rgn == NULL){
-        d_printfln("base: %x is not in any available memory", base);
-        *size = 0;
-        return INVALID_PA;
-    }
-    
-    //check if base is in a reserved zone, if so, return the next free zone
-    for(int i=0;i<g_memblock.reserved.cnt;i++){
-        struct memblock_region* rgn = &g_memblock.reserved.regions[i];
-        if(rgn->base <= base && base < rgn->base + rgn->size){
-            base = rgn->base + rgn->size;
-            if(i == g_memblock.reserved.cnt - 1){
-                *size = free_rgn->base + free_rgn->size - base;
+        while(cur < mem_end){
+            // skip any reserved region covering cur (reserved regions are sorted)
+            bool skipped = false;
+            for(int r=0;r<g_memblock.reserved.cnt;r++){
+                const struct memblock_region* rsv = &g_memblock.reserved.regions[r];
+                if(rsv->base <= cur && cur < rsv->base + rsv->size){
+                    cur = rsv->base + rsv->size;
+                    skipped = true;
+                    break;
+                }
             }
-            else{
-                *size = g_memblock.reserved.regions[i+1].base - base;
+            if(skipped){
+                continue;
             }
-            return base;
+            // cur is free: the zone ends at the next reserved region or the end of this memory region
+            phys_addr_t zone_end = mem_end;
+            for(int r=0;r<g_memblock.reserved.cnt;r++){
+                const struct memblock_region* rsv = &g_memblock.reserved.regions[r];
+                if(rsv->base > cur){
+                    zone_end = MIN(zone_end, rsv->base);
+                    break;
+                }
+            }
+            *size = zone_end - cur;
+            return cur;
         }
     }
-
-    //base is in a free zone
-    for(int i=0;i<g_memblock.reserved.cnt;i++){
-        struct memblock_region rgn = g_memblock.reserved.regions[i];
-        if(rgn.base > base){
-            base = rgn.base + rgn.size;
-            if(i == g_memblock.reserved.cnt - 1){
-                *size = free_rgn->base + free_rgn->size - base;
-            }
-            else{
-                *size = g_memblock.reserved.regions[i+1].base - base;
-            }
-            return base;
-        }
-    }
-    *size =0;
+    *size = 0;
     return INVALID_PA;
 }
 
 void* memblock_alloc(phys_addr_t size, phys_addr_t align){
     phys_addr_t base = 0;
     phys_addr_t rgn_size;
-    for(base = find_next_free_zone(base, &rgn_size);base != INVALID_PA && size != 0; base = find_next_free_zone(base, &rgn_size)){
+    for(base = find_next_free_zone(base, &rgn_size);base != INVALID_PA && size != 0; base = find_next_free_zone(base + rgn_size, &rgn_size)){
         if(rgn_size < size){
             continue;
         }
@@ -299,4 +288,21 @@ void* memblock_alloc(phys_addr_t size, phys_addr_t align){
 
 phys_addr_t get_total_memory_size(){
     return g_memblock.memory.total_size;
+}
+
+// lowest address of usable memory (regions are sorted)
+phys_addr_t get_memory_start(){
+    if(g_memblock.memory.cnt == 0){
+        return 0;
+    }
+    return g_memblock.memory.regions[0].base;
+}
+
+// one past the highest address of usable memory, holes included
+phys_addr_t get_memory_end(){
+    if(g_memblock.memory.cnt == 0){
+        return 0;
+    }
+    const struct memblock_region* last = &g_memblock.memory.regions[g_memblock.memory.cnt - 1];
+    return last->base + last->size;
 }
