@@ -58,8 +58,8 @@ int early_init_dt_scan_reserved(const uint8_t* node,
             continue;
         }
         for (int i = 0; i < len/sizeof(uint32_t); i+=2){
-            const phys_addr_t base = reg[i];
-            const phys_addr_t size = reg[i+1];
+            const phys_addr_t base = rev_u32(reg[i]);
+            const phys_addr_t size = rev_u32(reg[i+1]);
             d_printfln("reserved-memory base: %x, size: %x for %s", base, size, fdt_get_name(child_start));
             memblock_reserve(base, size);
         }
