@@ -270,18 +270,15 @@ void* memblock_alloc(phys_addr_t size, phys_addr_t align){
     phys_addr_t base = 0;
     phys_addr_t rgn_size;
     for(base = find_next_free_zone(base, &rgn_size);base != INVALID_PA && size != 0; base = find_next_free_zone(base + rgn_size, &rgn_size)){
-        if(rgn_size < size){
+        const phys_addr_t zone_end = base + rgn_size;
+        const phys_addr_t start = align != 0 ? ALIGN(base, align) : base;
+        // the alignment padding eats into the zone, so check against what is left
+        if(start >= zone_end || zone_end - start < size){
             continue;
         }
-        if(align != 0){
-            base = ALIGN(base, align);
-        }
-        if(rgn_size < size){
-            continue;
-        }
-        d_printfln("allocating base: %x, size: %x", base, size);
-        memblock_reserve(base, size);
-        return (void*) base;
+        d_printfln("allocating base: %x, size: %x", start, size);
+        memblock_reserve(start, size);
+        return (void*) start;
     }
     return NULL;
 }
